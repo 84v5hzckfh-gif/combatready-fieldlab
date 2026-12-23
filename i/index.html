@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f4ec">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090b07">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="CR Fieldlab I">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="icon" href="../icon-192.png">
+<title>COMBATREADY Fieldlab</title>
+<style>
+:root{--bg:#f2f4ec;--card:#fff;--ink:#141a0c;--muted:#5b6650;--line:#dde3d0;--field:#f6f8f0;--rand:#7f886a;--fout:#8b1a1a;--foutbg:#fde8e8;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#090b07;--card:#191d13;--ink:#f4f7ec;--muted:#9aa58c;--line:#272c1f;--field:#14180e;--rand:#6d7857;--fout:#ffb4a8;--foutbg:#3a1a16;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:440px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 72px) 16px 32px}
+h1{font-size:24px;margin:0 0 20px;text-align:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px}
+[hidden]{display:none!important}
+label{display:block;font-weight:600;margin:0 0 6px}
+input{width:100%;font-size:16px;padding:12px 14px;min-height:48px;border:1px solid var(--rand);border-radius:14px;background:var(--field);color:var(--ink)}
+input.pw{-webkit-text-security:disc}
+button.open{width:100%;margin-top:14px;min-height:52px;border:0;border-radius:999px;font-family:inherit;font-size:17px;font-weight:700;background:#c0ea33;color:#0d1205}
+button.open:disabled{opacity:.55}
+button.toon{border:0;background:none;color:inherit;font:inherit;font-size:14px;text-decoration:underline;min-height:44px;padding:0}
+p{margin:12px 0 0;color:var(--muted);font-size:14px}
+#fout{color:var(--fout);background:var(--foutbg);padding:11px 14px;border-radius:14px}
+</style>
+</head>
+<body>
+<main id="slot" hidden>
+  <h1>COMBATREADY Fieldlab</h1>
+  <div class="card">
+    <p id="tip" style="margin:0 0 14px" hidden>Zet deze pagina eerst op je beginscherm en open hem daar. Daar typ je de code één keer.</p>
+    <label for="code">App-code</label>
+    <input type="text" class="pw" id="code" name="search-appcode" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="200">
+    <button type="button" class="toon" id="toon" aria-pressed="false">Code tonen</button>
+    <button type="button" class="open" id="open">Openen</button>
+    <p id="fout" role="alert" hidden></p>
+    <p>Je krijgt de code van je beheerder. Dit toestel onthoudt hem.</p>
+  </div>
+</main>
+<script>
+{
+"use strict";
+const SlotFormaat = (function () {
+  const MERK = "CRS1", ZOUT = 16, IV = 12, RONDES = 600000, KOP = MERK.length + ZOUT + IV;
+  const bytes = (t) => new TextEncoder().encode(t);
+  const schoneCode = (t) => String(t || "").normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  const extra = (pagina) => bytes(MERK + ":" + pagina);
+
+  async function sleutelVan(crypto, code, zout) {
+    const basis = await crypto.subtle.importKey("raw", bytes(schoneCode(code)), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: zout, iterations: RONDES }, basis, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+  async function versleutel(crypto, sleutel, zout, pagina, tekst) {
+    const iv = crypto.getRandomValues(new Uint8Array(IV));
+    const geheim = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: extra(pagina) }, sleutel, bytes(tekst)));
+    const uit = new Uint8Array(KOP + geheim.length);
+    uit.set(bytes(MERK), 0); uit.set(zout, MERK.length); uit.set(iv, MERK.length + ZOUT); uit.set(geheim, KOP);
+    return uit;
+  }
+  function lees(b) {
+    if (b.length <= KOP || new TextDecoder().decode(b.slice(0, MERK.length)) !== MERK) throw new Error("Geen geldig bestand.");
+    return { zout: b.slice(MERK.length, MERK.length + ZOUT), iv: b.slice(MERK.length + ZOUT, KOP), geheim: b.slice(KOP) };
+  }
+  async function ontsleutel(crypto, sleutel, pakket, pagina) {
+    const open = await crypto.subtle.decrypt({ name: "AES-GCM", iv: pakket.iv, additionalData: extra(pagina) }, sleutel, pakket.geheim);
+    return new TextDecoder().decode(open);
+  }
+  return Object.freeze({ ZOUT, schoneCode, sleutelVan, versleutel, lees, ontsleutel });
+})();
+
+"use strict";
+(function () {
+  const PAGINA = "i/", OPSLAG = "crf-slot", BESTAND = "a.bin", LADE = "kv", SLEUTELNAAM = "app";
+  const $ = (id) => document.getElementById(id);
+  let pakket = null;
+
+  function opslag(stand, werk) {
+    return new Promise((klaar, mis) => {
+      const r = indexedDB.open(OPSLAG, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(LADE);
+      r.onerror = () => mis(r.error);
+      r.onsuccess = () => {
+        const db = r.result, t = db.transaction(LADE, stand), v = werk(t.objectStore(LADE));
+        t.oncomplete = () => { db.close(); klaar(v.result); };
+        t.onerror = t.onabort = () => { db.close(); mis(t.error); };
+      };
+    });
+  }
+  const gelijk = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  async function haal() {
+    const antwoord = await fetch(BESTAND, { cache: "no-cache" });
+    if (!antwoord.ok) throw new Error("status " + antwoord.status);
+    return SlotFormaat.lees(new Uint8Array(await antwoord.arrayBuffer()));
+  }
+  function toonApp(html) {
+    document.open();
+    document.write(html);
+    document.close();
+  }
+  function meld(tekst) { $("fout").textContent = tekst; $("fout").hidden = !tekst; }
+
+  function vraagCode() {
+    const opBeginscherm = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+    $("tip").hidden = opBeginscherm || !matchMedia("(pointer: coarse)").matches;
+    $("slot").hidden = false;
+  }
+  async function open() {
+    const veld = $("code"), knop = $("open"), code = SlotFormaat.schoneCode(veld.value);
+    if (knop.disabled) return;
+    if (!code) return meld("Typ de app-code.");
+    knop.disabled = true; meld(""); knop.textContent = "Bezig…";
+    try {
+      if (!pakket) pakket = await haal();
+      const sleutel = await SlotFormaat.sleutelVan(crypto, code, pakket.zout);
+      let html;
+      try { html = await SlotFormaat.ontsleutel(crypto, sleutel, pakket, PAGINA); } catch (_) { return meld("Deze code klopt niet."); }
+      veld.value = "";
+      try { await opslag("readwrite", (l) => l.put({ zout: pakket.zout, sleutel }, SLEUTELNAAM)); } catch (_) {   }
+      toonApp(html);
+    } catch (_) {
+      meld("De app is niet op te halen. Kijk of je internet hebt en probeer het opnieuw.");
+    } finally {
+      if (knop.isConnected) { knop.disabled = false; knop.textContent = "Openen"; }
+    }
+  }
+  async function start() {
+    $("open").addEventListener("click", open);
+    $("code").addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
+    $("toon").addEventListener("click", () => {
+      const zichtbaar = $("code").classList.toggle("pw") === false;
+      $("toon").textContent = zichtbaar ? "Code verbergen" : "Code tonen";
+      $("toon").setAttribute("aria-pressed", String(zichtbaar));
+    });
+    const bewaard = await opslag("readonly", (l) => l.get(SLEUTELNAAM)).catch(() => null);
+    try { pakket = await haal(); } catch (_) { vraagCode(); return meld("De app is niet op te halen. Kijk of je internet hebt en probeer het opnieuw."); }
+    if (bewaard && gelijk(bewaard.zout, pakket.zout)) {
+      try { return toonApp(await SlotFormaat.ontsleutel(crypto, bewaard.sleutel, pakket, PAGINA)); } catch (_) {   }
+    }
+    vraagCode();
+  }
+  start();
+})();
+}
+</script>
+</body>
+</html>
